@@ -1,0 +1,104 @@
+{
+  "SEED": 42,
+
+  "features": [
+    "eGFR1", "PLT", "duration", "Age",
+    "GR", "ALB", "BMI", "WBC",
+    "CLCR", "BUN", "dose", "AST", "RBC",
+    "RATE", "Cr", "HCT", "Ilaprazole", "MCH",
+    "GLB", "NEUT", "ALT", "BSA2", "HGB",
+    "H", "MCHC", "MCV", "BW",
+    "TP", "AMT", "Bume", "PPI5", "Tora",
+    "PPI4", "D2", "Gender", "SCr", "Omeprazole",
+    "Furo", "D3", "Leve"
+  ],
+  "raw_features": ["TAD", "AMT_TOTAL", "duration_TOTAL"],
+  "time_features": ["AMT_TOTAL", "duration_TOTAL"],
+  "target_conc": ["MTX"],
+  "target_pk": ["CL", "V1", "V2", "Q"],
+
+  "data": {
+    "train_csv": "data/train_nn.csv",
+    "test_csv": "data/test_nn.csv",
+    "mtx_threshold": 110,
+    "test_size": 0.2,
+    "batch_size": 32,
+    "log_eps": 1e-06
+  },
+
+  "model": {
+    "token_dim": 64,
+    "n_layers": 3,
+    "n_heads": 4,
+    "dropout": 0.2,
+    "projection_dim": 128,
+    "ffn_multiplier": 4,
+    "hidden_dim": 64,
+    "output_dim": 4,
+    "head_hidden": 64,
+    "pk_min_scale": 0.1,
+    "pk_max_scale": 2.0,
+
+    "ode_method": "dopri5",
+    "ode_rtol": 1e-07,
+    "ode_atol": 1e-08,
+    "ode_t_step": 0.1,
+    "ode_params_clamp_max": 10.0,
+    "ode_duration_min": 0.001,
+    "ode_conc_min": 1e-06,
+
+    "resid_hidden": 64,
+    "resid_dropout": 0.2,
+    "resid_tanh_scale": 1.5,
+    "resid_tad_log_offset": 1.0,
+
+    "var_encoder_hidden": 64,
+    "eta_dim": 4
+  },
+
+  "train_phase1": {
+    "lr": 0.0001,
+    "epochs": 200,
+    "patience": 50,
+    "save_path": "model/best_p1_ft.pth"
+  },
+
+  "train_phase2": {
+    "lr": 0.0002,
+    "weight_decay": 0.001,
+    "scheduler_T_max": 300,
+    "epochs": 300,
+    "patience": 50,
+    "huber_delta": 0.5,
+    "lambda_kl": 0.1,
+    "n_samples_train": 3,
+    "n_samples_val": 5,
+    "epoch_print_every": 20,
+    "grad_clip": 1.0,
+
+    "weight_base": 1.0,
+    "weight_scale": 3.0,
+    "weight_conc_decay": 6.0,
+    "asym_under": 1.2,
+    "asym_over": 1.0,
+
+    "phase1_path": "model/best_p1_ft.pth",
+    "save_path": "model/best_p2_ft.pth"
+  },
+
+  "predict": {
+    "n_samples": 3
+  },
+
+  "evaluate": {
+    "eps": 1e-06,
+    "ratio_low": 0.5,
+    "ratio_high": 2.0
+  },
+
+  "experiment": {
+    "use_log_pk": true,
+    "use_log_conc": true,
+    "exp_name": "FT-Transformer + Gating with Neural ODE + VI"
+  }
+}
