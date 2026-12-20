@@ -1,0 +1,36 @@
+{
+  "SEED": 42,
+  "seed_offsets": [0],
+  "features": ["CLCR", "ALB", "Age", "Cr", "BSA2", "BW", "Gender", "BUN", "eGFR1", "HCT"],
+  "time_features": ["AMT_TOTAL", "duration_TOTAL"],
+  "data": {
+    "dir": "../../v0/代码实现0/data",
+    "folds": 5,
+    "inner_folds": 3,
+    "gap_hours": 12
+  },
+  "model": {
+    "token_dim": 16, "n_layers": 1, "n_heads": 2, "dropout": 0.1,
+    "pk_init": [4.91, 18.4, 2.18, 0.063],
+    "omega": [0.18, 0.15, 0.4, 0.45], "noise": 0.38
+  },
+  "cl_variances": [0.11, 0.09],
+  "vc_variance": 1.34, "cl_vc_covariance": 0.29,
+  "train_phase1": {"epochs": 45, "lr": 0.004},
+  "local": {"steps": 8, "seed": 777},
+  "train_phase2": {"epochs": 24, "risk_samples": 8, "early_hours": 18, "risk_scale": 20, "risk_weight": 10, "lr": 0.001, "vi_lr": 0.04, "n_samples": 4},
+  "calibration": {"hours": [0, 4, 8, 12, 18, 30, 45, 65, 90, 150, 300], "delta": 0.5, "ridge": 2, "early_ridge": 50, "max_log": 1.5},
+  "labs": ["ALT", "TP", "H", "BMI", "WBC", "PLT", "GR", "RBC", "HGB", "AST",
+           "NEUT", "MCV", "MCH", "MCHC", "GLB", "eGFR2"],
+  "residual": {"boundary": 21, "offset": [0.15, -0.25], "learning_rate": 0.06,
+               "max_iter": 80, "max_leaf_nodes": 10, "l2_regularization": 8},
+  "frequency_power": 0.5,
+  "single_offset_fraction": 0.5,
+  "reference_weight": 0.5,
+  "indexed_area": 1.73,
+  "propagation": {"step": 0.0001, "variances": [0.101974, 0.037696, 0.088392, 0.152580], "error": 0.401},
+  "late_shift": [0.10, -0.60],
+  "quantile": {"alpha": 0.35, "depth": 5, "iterations": 150, "learning_rate": 0.06, "weight": 0.5},
+  "predict": {"n_samples": 64},
+  "evaluate": {"eps": 1e-6, "ratio_low": 0.5, "ratio_high": 2.0}
+}
