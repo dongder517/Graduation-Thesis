@@ -1,0 +1,103 @@
+"""冷启动只用条件先验，同一组对称样本用于每位患者。"""
+import numpy as np
+import torch
+from model import prior_samples
+from data_process import _cfg, features, labs, time_features, create_inputs
+
+
+def time_basis(tad):
+    knots = tad.new_tensor(_cfg["calibration"]["hours"]).log1p()
+    t = tad.log1p().clamp(knots[0], knots[-1])
+    j = torch.searchsorted(knots, t).clamp(1, len(knots) - 1)
+    u = (t - knots[j - 1]) / (knots[j] - knots[j - 1])
+    return tad.new_zeros(len(tad), len(knots)).scatter_(
+        1, torch.stack([j - 1, j], 1), torch.stack([1 - u, u], 1))
+
+
+@torch.no_grad()
+def prior_mean(model_p2, inputs):
+    model_p2.eval()
+    return model_p2(inputs, prior_samples(_cfg["predict"]["n_samples"])).mean(1)
+
+
+def early_basis(inputs, pred):
+    static, dynamic, _, _, idx, tad = inputs
+    return torch.cat([static[idx], dynamic[idx], (tad.log1p() - 2.4)[:, None],
+                      (pred.log() - 3)[:, None], torch.ones_like(pred[:, None])], dim=1)
+
+
+@torch.no_grad()
+def predict_base(model_p2, inputs):
+    pred = prior_mean(model_p2, inputs)
+    t = inputs[-1]
+    limit = _cfg["calibration"]["max_log"]
+    early = (t / 6).clamp(max=1) * (early_basis(inputs, pred) @ model_p2.early)
+    late = time_basis(t) @ model_p2.calibration
+    h = ((24 - t) / 6).clamp(0, 1)
+    return pred * (h * early + (1 - h) * late).clamp(-limit, limit).exp()
+
+
+def typical_concentration(model_p2, inputs):
+    _, _, clinical, segments, index, tad = inputs
+    crcl, alb, age = clinical.double().unbind(-1)
+    values = clinical.new_tensor(_cfg["model"]["pk_init"], dtype=torch.double).repeat(len(age), 1)
+    values[:, 0] *= (crcl/98)**.49 * (alb/40)**.35 * (.89**(age > 60).double())
+    def solve(delta):
+        return model_p2.ode_solver(values.log()[:, None]+delta, segments.double(), index, tad.double())
+    ref = solve(0)[:, 0]
+    variances = values.new_tensor(_cfg["cubature"]["variance"])
+    axes = torch.diag(variances.sqrt()) * len(variances)**.5
+    marginal = solve(torch.cat([axes, -axes])).log().mean(1)
+    return ref.numpy(), (marginal-ref.log()).exp().numpy()
+
+
+def residual_inputs(model_p2, frame):
+    if {"MTX", "7-OH MTX"}.intersection(frame):
+        raise ValueError("预测接口禁止携带目标列")
+    cols = (features + time_features + ["dose_time", "TAD"] + labs[:11]
+            + ["dose_bsa", "fraction", "rate", "hour"] + labs[11:]
+            + ["course", "dose_ratio", "cr_ratio"])
+    inputs = create_inputs(frame)
+    pred = predict_base(model_p2, inputs).double().numpy()
+    early = frame.TAD.to_numpy() <= _cfg["residual"]["boundary"]
+    factor = np.ones_like(pred)
+    if early.any():
+        ref, factor = typical_concentration(model_p2, inputs)
+        pred[early] *= (ref[early] / pred[early]) ** _cfg["reference_weight"]
+    alt = pred.copy()
+    alt[early] *= factor[early]**_cfg["cubature"]["power"]
+    return frame[cols].assign(log_pk=np.log(pred), alt=alt, **frame[_cfg["history"][0]]), pred
+
+
+def predict_test(model_p2, calibrator, frame):
+    x, pred = residual_inputs(model_p2, frame)
+    history = x.drop(columns="alt")
+    design = history.drop(columns=_cfg["history"][0])
+    out = pred * calibrator.predict(design)
+    t = x.TAD.to_numpy()
+    peak = t < 7
+    if peak.any():
+        z = x.alt.to_numpy()[peak]
+        alt = z * calibrator.predict_peak(design.loc[peak].assign(log_pk=np.log(z)))
+        out[peak] += np.clip((7-t[peak])/3, 0, 1) * (alt-out[peak])
+    use = (t > 4) & (t <= calibrator.boundary)
+    if use.any():
+        branch = pred[use] * (calibrator.predict_peak(history.loc[use], start=7)
+                              + calibrator.predict_peak(history.loc[use], start=10))/2
+        out[use] += np.minimum(1, (t[use]-4)/3) * (branch-out[use])
+    b, d = _cfg["late_shift"]
+    middle = np.clip((t-21)/6, 0, 1) * np.clip((54-t)/6, 0, 1)
+    late = np.clip((t-84)/24, 0, 1)
+    out *= np.exp(b*middle + d*late)
+    gate = calibrator.weight * np.clip((t-21)/6, 0, 1) * np.clip((84-t)/12, 0, 1)
+    active = gate > 0
+    if active.any():
+        action = calibrator.late_action(design.loc[active])
+        out[active] *= (action / out[active])**gate[active]
+    return out
+
+
+@torch.no_grad()
+def extract_pk_params(model_p2, inputs):
+    model_p2.eval()
+    return model_p2.net(*inputs[:3]).exp()
