@@ -1,0 +1,111 @@
+"""全批训练。训练疗程的变分参数不进入预测模型或验证流程。"""
+import numpy as np
+import pandas as pd
+import torch
+
+from scipy.optimize import lsq_linear
+from predict import decay_basis
+from data_process import _cfg, create_dataset_tensors
+from model import correlate_effects, prior_samples, NeuroPK_Phase2, kl_divergence_standard_normal, reparameterize
+
+
+
+def set_seed(seed):
+    torch.set_num_threads(1)
+    torch.manual_seed(seed)
+    np.random.seed(seed)
+
+
+def reconstruction(pred, target, log_noise):
+    add, prop = log_noise.exp()
+    variance = add.square() + (prop * pred).square()
+    nu = _cfg["model"]["degrees"]
+    ratio = (target[:, None] - pred).square()/(nu*variance)
+    loss = 0.5 * (variance.log() + (nu+1)*torch.log1p(ratio))
+    return loss.mean(1).sum()
+
+
+def train_phase1(train):
+    inputs, target = train
+    model_p2 = NeuroPK_Phase2()
+    cfg = _cfg["train_phase1"]
+    optimizer = torch.optim.Adam(model_p2.parameters(), lr=cfg["lr"])
+    for _ in range(cfg["epochs"]):
+        optimizer.zero_grad()
+        loss = reconstruction(model_p2(inputs, 0.), target, model_p2.log_noise) / len(target)
+        loss.backward()
+        optimizer.step()
+    return model_p2
+
+
+def combine_effects(patient, occasion, index):
+    between, within = _cfg["cl_variances"]
+    rho = between / (between + within)
+    u = correlate_effects(patient, marginal=False)[index]
+    cl = rho**0.5 * u[..., :1] + (1-rho)**0.5 * occasion
+    return torch.cat([cl, u[..., 1:]], dim=-1)
+
+
+def train_phase2(model_p2, train, patient_index):
+    inputs, target = train
+    cfg = _cfg["train_phase2"]
+    n = len(patient_index)
+    patient = [torch.nn.Parameter(torch.zeros(int(patient_index.max())+1, 4)) for _ in range(2)]
+    occasion = [torch.nn.Parameter(torch.zeros(n, 1)) for _ in range(2)]
+
+    def variational_loss():
+        u = reparameterize(*patient, cfg["n_samples"])
+        v = reparameterize(*occasion, cfg["n_samples"])
+        z = combine_effects(u, v, patient_index)
+        pred = model_p2(inputs, z)
+        kl = sum(kl_divergence_standard_normal(*q).sum() for q in (patient, occasion))
+        return (reconstruction(pred, target, model_p2.log_noise) + kl) / n
+
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(_cfg["local"]["seed"])
+        model_p2.eval().requires_grad_(False)
+        local = torch.optim.Adam(patient + occasion, lr=cfg["vi_lr"])
+        for _ in range(_cfg["local"]["steps"]):
+            local.zero_grad()
+            variational_loss().backward()
+            local.step()
+        model_p2.train().requires_grad_(True)
+
+    optimizer = torch.optim.Adam([{"params": model_p2.parameters(), "lr": cfg["lr"]},
+                                  {"params": patient + occasion, "lr": cfg["vi_lr"]}])
+    weight = 1 + (inputs[-1] <= cfg["early_hours"]).float()
+    eps = prior_samples(cfg["risk_samples"])
+    for _ in range(cfg["epochs"]):
+        model_p2.train()
+        optimizer.zero_grad()
+        loss = variational_loss()
+        prior = model_p2(inputs, eps).mean(1)
+        err = (prior - target) / cfg["risk_scale"]
+        risk = torch.log1p(err.square()) * weight / weight.mean()
+        loss = loss + cfg["risk_weight"] * risk.mean()
+        loss.backward()
+        optimizer.step()
+    return model_p2
+
+
+def fit_decay(model_p2, train):
+    inputs, target = train
+    log_p, basis = decay_basis(model_p2, inputs)
+    residual = target.double().log() - log_p
+    dim = basis.shape[1]
+    design = np.vstack([basis.numpy(), np.sqrt(_cfg["decay"]["ridge"]) * np.eye(dim)])
+    rhs = np.r_[residual.numpy(), np.zeros(dim)]
+    limit = np.r_[np.inf, np.ones(dim-1)]
+    fit = lsq_linear(design, rhs, bounds=(-np.inf, limit), method="bvls")
+    if not fit.success:
+        raise RuntimeError(fit.message)
+    model_p2.correction.copy_(torch.from_numpy(fit.x))
+    return model_p2
+
+
+def fit_base(frame):
+    train = create_dataset_tensors(frame)
+    group = frame.drop_duplicates("group_id").ID2
+    patient_index = torch.tensor(pd.factorize(group)[0])
+    model_p2 = train_phase2(train_phase1(train), train, patient_index)
+    return fit_decay(model_p2, train)
