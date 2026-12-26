@@ -1,0 +1,3 @@
+condition,delta42,delta_forward,delta43,delta44,positive_both,CI42_zero,CIt_zero,reverse_seed,flips42,flips_t,screen
+full,0.00277890059305,0.00347868351356,0.000695920454857,0.00164618975401,True,True,True,False,1,1,False
+reduced,-0.00326962561469,0.0300538691137,0.00158403606761,-0.00448503281637,False,True,True,True,0,1,False
