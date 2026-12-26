@@ -142,7 +142,17 @@ def numerics():
     for order in (None, 3):
         z, w = prior_samples(order)
         torch.testing.assert_close(w@z, torch.zeros(4))
-        torch.testing.assert_close((z.T*w)@z, torch.eye(4))
+        expected = torch.eye(4)
+        if "reference_covariance" in dp._cfg:
+            a,b,c = dp._cfg["reference_covariance"]
+            between,within = dp._cfg["cl_variances"]
+            expected[0,1] = expected[1,0] = c/np.sqrt(a*b) * np.sqrt(between/(between+within))
+            from train import combine_effects
+            axes = torch.eye(5, dtype=torch.double)
+            latent = combine_effects(axes[:, :4, None].transpose(1,2), axes[:, None, 4:],
+                                     torch.arange(5)).squeeze(1)
+            torch.testing.assert_close(latent.T@latent, expected.double(), atol=1e-7, rtol=1e-7)
+        torch.testing.assert_close((z.T*w)@z, expected)
     print("DOP853 max abs", max(errors), "mass, gradient, KL, quadrature PASS")
 
 
