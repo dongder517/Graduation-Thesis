@@ -82,7 +82,7 @@ def perform(kind,name,seed,control):
         src.append(weights)
     dst=weights if tr else pred
     # 父进程 fork 时还没有加载任何患者数据，关闭其他文件描述符。
-    os.closerange(3,1048576)
+    os.closerange(3,1+max(map(int,os.listdir("/proc/self/fd"))))
     handles=[p.open("rb") for p in src]
     output=dst.open("xb")
     lockdown()
