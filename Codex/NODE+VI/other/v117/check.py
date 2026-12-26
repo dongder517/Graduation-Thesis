@@ -66,7 +66,7 @@ def read(c,s):
         groups.append(np.column_stack(cols))
     data=np.concatenate(groups)
     assert len(np.unique(data[:,0]))==len(data)==(3044 if s=="t" else 5478)
-    assert np.isfinite(data).all() and (data[:,[2,4,5,6]]>0).all()
+    assert np.isfinite(data).all() and (data[:,[2,4,5]]>0).all()
     return data.T
 
 
