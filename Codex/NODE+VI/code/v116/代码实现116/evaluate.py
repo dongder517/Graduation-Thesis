@@ -8,7 +8,7 @@ import pandas as pd
 
 V=Path(__file__).resolve().parent
 D=V/"data"
-O=V.parents[1]/"other/v116"
+O=V.parents[2]/"other/v116"
 PLAN=pd.read_csv(O/"分折.csv",index_col="fold")
 SETS=["r42","r43","r44","t"]
 PROFILES=["full","reduced"]
