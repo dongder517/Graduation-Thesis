@@ -4,7 +4,6 @@ from collections import defaultdict
 import re
 import csv
 import sys
-import json
 
 O=Path(__file__).resolve().parent
 RT=O/"runtime"
@@ -30,13 +29,15 @@ def accesses(path):
 
 
 def audit(pilot):
+    sys.path.insert(0,str(O.parents[1]/"code/v116/代码实现116"))
+    from evaluate import decode_records
     tasks=["full_base"] if pilot else [s+"_"+m for s in ("full","reduced") for m in ("base","A","B")]
     rows=[]
     for task in tasks:
         for tag in ("run","control"):
             path=RT/(task+"."+tag)
             log=accesses(Path(str(path)+".log"))
-            items=[json.loads(l) for l in Path(str(path)+".jsonl").read_text().splitlines()]
+            items=list(decode_records(Path(str(path)+".jsonl")))
             assert len(items)==(36 if tag=="run" else 2)
             for item in items:
                 group=log.pop(item["pid"])
@@ -57,7 +58,7 @@ def audit(pilot):
                                for p,w,ok in group)
     if not pilot:
         with (O/"访问记录.csv").open("x") as fp:
-            out=csv.DictWriter(fp,fieldnames=list(rows[0]))
+            out=csv.DictWriter(fp,fieldnames=list(rows[0]),lineterminator="\n")
             out.writeheader()
             out.writerows(rows)
     print("ACCESS PASS",len(rows))

@@ -19,6 +19,16 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def decode_records(log):
+    """并发日志中两个完整 JSON 之间的换行可滞后。逐对象解码，任何残缺立即失败。"""
+    remaining=log.read_text().lstrip()
+    decoder=json.JSONDecoder()
+    while remaining:
+        obj,end=decoder.raw_decode(remaining)
+        yield obj
+        remaining=remaining[end:].lstrip()
+
+
 def seal(pilot):
     names=["full_base"] if pilot else [c+"_"+a for c in PROFILES for a in ARMS]
     bundles=[]
@@ -27,8 +37,7 @@ def seal(pilot):
         jobs={}
         for kind in ("run","control"):
             log=O/"runtime"/(key+"."+kind+".jsonl")
-            for line in log.read_text().splitlines():
-                entry=json.loads(line)
+            for entry in decode_records(log):
                 job=(entry["task"],entry["kind"])
                 assert job not in jobs and entry["seccomp"]
                 jobs[job]=entry
