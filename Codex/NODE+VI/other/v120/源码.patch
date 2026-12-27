@@ -1,0 +1,267 @@
+--- a/split.py
++++ b/split.py
+@@ -12 +12 @@
+-V = O.parents[1] / "code/v119/代码实现119"
++V = O.parents[1] / "code/v120/代码实现120"
+@@ -23 +23,5 @@
+-    path.write_bytes(payload)
++    if path.exists():
++        assert path.read_bytes()==payload, "已存在文件与当前分折不符"
++    else:
++        with path.open("xb") as h:
++            h.write(payload)
+@@ -55,0 +60,31 @@
++    u=f.drop_duplicates("group_id")
++    amt,dur,lag=[u[[f"{col}_{i}" for i in range(3)]].to_numpy() for col in ["AMT","duration","lag"]]
++    assert (amt>=0).all() and (dur>=0).all() and (lag>=0).all()
++    assert ((amt>0)==(dur>0)).all() and (amt[:,0]>0).all() and ((lag==0)&(amt>0)).any(1).all()
++    assert not ((amt[:,2]>0)&(amt[:,1]==0)).any()
++    # 在以停滴为零的坐标系中检查区间之并，不修改原分段。
++    gaps,overlaps=[],[]
++    for a,d,l in zip(amt,dur,lag):
++        spans=sorted((-v-h,-v) for q,h,v in zip(a,d,l) if q>0)
++        right=spans[0][1]
++        delta=[]
++        for start,end in spans[1:]:
++            delta.append(start-right)
++            right=max(right,end)
++        gaps.append(sum(x>1e-9 for x in delta))
++        overlaps.append(sum(x< -1e-9 for x in delta))
++    diff=f.groupby("patient").year.min()-f.groupby("patient").first_year.first()
++    assert diff.ge(0).all()
++    def intersection(data):
++        a=data[data.TAD<=6]
++        b=data[(data.TAD>6)&(data.TAD<=15)]
++        return {col:len(set(a[col])&set(b[col])) for col in ("group_id","patient")}
++    audit=dict(ordered_obs=digest(f.obs.to_numpy("<i8").tobytes()),
++        fields=list(f),gaps=int(sum(gaps)),gap_courses=int(np.count_nonzero(gaps)),
++        overlaps=int(sum(overlaps)),overlap_courses=int(np.count_nonzero(overlaps)),
++        segments={str(i):int(((amt>0).sum(1)==i).sum()) for i in [1,2,3]},
++        course_across_years=int(f.groupby("group_id").year.nunique().gt(1).sum()),
++        patient_across_years=int(f.groupby("patient").year.nunique().gt(1).sum()),
++        first_year_earlier=int(diff.gt(0).sum()),max_year_diff=int(diff.max()),
++        first_in_source_diff=int((f.groupby("patient").year.first()!=f.groupby("patient").first_year.first()).sum()),
++        intersection=intersection(f))
+@@ -60,0 +96,2 @@
++    windows={"t2019":(168,1518,249,1642),"t2021":(418,3626,222,1167),"t2023":(640,4945,34,235)}
++    seen=set()
+@@ -63,0 +101,4 @@
++        if name in windows:
++            assert (tr.patient.nunique(),len(tr),va.patient.nunique(),len(va))==windows[name]
++            assert seen.isdisjoint(va.patient)
++            seen.update(va.patient)
+@@ -74,3 +114,0 @@
+-        bounds=tr.drop_duplicates("group_id").CLCR.quantile([.25,.50,.75]).to_numpy()
+-        record["clcr_cuts"]="/".join(map(str,bounds))
+-        labels["renal"]=np.searchsorted(bounds,va.CLCR,side="left")+1
+@@ -88,0 +127,5 @@
++    assert t.group_id.nunique()==1785 and len(seen)==505
++    audit["forward_intersection"]=intersection(t)
++    with (O/"准备核验.json").open("x") as fp:
++        json.dump(audit,fp,ensure_ascii=False,indent=2)
++        fp.write("\n")
+--- a/data_process.py
++++ b/data_process.py
+@@ -15 +15 @@
+-if PROFILE not in ("full", "reduced") or ARM not in ("base", "new"):
++if PROFILE not in ("full", "reduced") or ARM not in ("base", "S", "A"):
+--- a/evaluate.py
++++ b/evaluate.py
+@@ -11 +11 @@
+-O=V.parents[2]/"other/v119"
++O=V.parents[2]/"other/v120"
+@@ -15 +15 @@
+-ARMS=["base","new"]
++ARMS=["base","S","A"]
+@@ -55,0 +56,3 @@
++            assert a["fixed_verified"] and b["am_gm"] and b["noise"]>0
++            if arm=="S":
++                assert b["shared"] and min(b["late_sd"],b["cl_sd"])>0
+@@ -58 +61 @@
+-                for k in ("state","scaler"):
++                for k in ("initial","state","scaler"):
+@@ -63 +66,4 @@
+-                                weights=a["sha_out"],prediction=b["sha_out"]))
++                                weights=a["sha_out"],prediction=b["sha_out"],initial=a["initial"],
++                                held=row.held,obs=row.query_obs,query=row[profile+"_query"],
++                                sigma=b["noise"],late_sd=b.get("late_sd"),cl_sd=b.get("cl_sd"),
++                                fixed=a["fixed_verified"],am_gm=b["am_gm"],shared=b.get("shared")))
+@@ -65 +71,10 @@
+-    pd.DataFrame(bundles).to_csv(dst,index=False,mode="x")
++    table=pd.DataFrame(bundles)
++    assert table.tag.is_unique
++    if not pilot:
++        assert len(table)==114
++        grouped=table.groupby(table.tag.str.replace("_(base|S|A)_","_",regex=True))
++        assert grouped.size().eq(3).all() and len(grouped)==38
++        assert grouped[["initial","scaler","seed","obs","query","held"]].nunique().eq(1).all().all()
++        first=pd.read_csv(O/"基线冻结.csv",index_col="tag")
++        assert (first.prediction==table.set_index("tag").loc[first.index,"prediction"]).all()
++    table.to_csv(dst,index=False,mode="x")
+@@ -101 +116,2 @@
+-        assert pred.shape==(row.val_n,)==(len(f),)
++        assert row.held==lock.loc[tag,"held"] and row.query_obs==lock.loc[tag,"obs"]
++        assert pred.shape==(row.val_n,3)==(len(f),3) and (pred[:,1]<pred[:,2]).all()
+@@ -103 +119 @@
+-        frames.append(f.assign(fold=fold,p=pred))
++        frames.append(f.assign(fold=fold,p=pred[:,0],lo=pred[:,1],hi=pred[:,2]))
+@@ -121,7 +136,0 @@
+-    e=(f.p-f.MTX)**2
+-    miss=~(f.p/f.MTX).between(.5,2,inclusive="neither")
+-    a=100*e[f.TAD<=6].sum()/e.sum()
+-    b=100*miss[f.TAD>21].sum()/miss.sum()
+-    assert (f.TAD<=6).sum()==64 and round(a,2)==70.78 and round(b,2)==89.58
+-    print(pd.DataFrame(rows).to_string(index=False))
+-    print("early SSE %",a,"late miss %",b,"counts",miss[f.TAD>21].sum(),miss.sum())
+--- a/main.py
++++ b/main.py
+@@ -1 +1 @@
+-"""仅 v119。父进程不读任何行、权重和真值。Linux 下每个子任务独占文件描述符。"""
++"""仅 v120。父进程不读任何行、权重和真值。Linux 下每个子任务独占文件描述符。"""
+@@ -15 +15 @@
+-from data_process import PROFILE, ARM, HERE, DATA, QUERY, fit_scaler, require, features
++from data_process import create_inputs, PROFILE, ARM, HERE, DATA, QUERY, fit_scaler, require, features
+@@ -18 +18 @@
+-from predict import predict_test
++from predict import predict_test, forecast
+@@ -22 +22 @@
+-O = HERE.parents[2] / "other/v119"
++O = HERE.parents[2] / "other/v120"
+@@ -51 +51 @@
+-                "target","future_dose","posterior","Cr" if PROFILE=="reduced" else "first_year"]:
++                "target","future_dose","posterior","CysC","feedback","MTX_previous","Cr" if PROFILE=="reduced" else "first_year"]:
+@@ -103,0 +104,4 @@
++        trace["initial"]=model.init_digest
++        trace["fixed_verified"]=True
++        if ARM=="S":
++            assert torch.count_nonzero(model.net.velocity.weight[:5])==0
+@@ -116 +120,14 @@
+-        result=predict_test(m,frame,loaded["scaler"])
++        with torch.no_grad():
++            inputs=create_inputs(frame,loaded["scaler"])
++            point,lo,hi=forecast(m,inputs)
++            result=point.numpy()
++            trace["am_gm"]=True
++            trace["noise"]=float(m.log_noise.exp())
++            if ARM=="S":
++                loc,r=m.net(*inputs[:3])
++                assert torch.equal(r[:,:6],r[:1,:6].expand(len(r),6))
++                assert torch.count_nonzero(m.net.velocity.weight[:5])==0
++                late=r[:,6:].std(0)
++                cl=loc[:,0].exp().std()
++                assert (late>0).all() and cl>0
++                trace.update(shared=True,late_sd=float(late.min()),cl_sd=float(cl))
+@@ -119 +136 @@
+-        np.save(buf,result,allow_pickle=False)
++        np.save(buf,torch.stack((point,lo,hi),dim=1).numpy(),allow_pickle=False)
+@@ -125 +142 @@
+-    print(json.dumps(trace,ensure_ascii=False),flush=True)
++    os.write(1,(json.dumps(trace,ensure_ascii=False)+"\n").encode())
+--- a/model.py
++++ b/model.py
+@@ -60,8 +59,0 @@
+-        if ARM=="new":
+-            # 与基线消耗相同的初始化随机数。替换后只注册形状通路。
+-            with torch.random.fork_rng(devices=[]):
+-                self.velocity = nn.Linear(2, len(_MODEL["hours"])-1)
+-            nn.init.zeros_(self.velocity.weight)
+-            nn.init.zeros_(self.velocity.bias)
+-            del self.gate
+-
+@@ -89,2 +81,7 @@
+-        clock_input = shape if ARM=="new" else e * (2*self.gate(shape).sigmoid())
+-        velocity = self.velocity(clock_input).tanh().exp()
++        clock_input = e * (2*self.gate(shape).sigmoid())
++        if ARM=="S":
++            late = self.velocity(clock_input)[:, 5:]
++            common = self.velocity.bias[:5].unsqueeze(0).expand(len(late), -1)
++            velocity = torch.cat([common, late], dim=1).tanh().exp()
++        else:
++            velocity = self.velocity(clock_input).tanh().exp()
+@@ -148,0 +146,8 @@
++def prior_point(concentration, weights, inference=False):
++    """各节点已叠加全部给药段。八点训练权重本身归一化。"""
++    w = weights.double()
++    if inference:
++        w = w / w.sum()
++    return concentration @ w if ARM=="A" else (concentration.log() @ w).exp()
++
++
+--- a/predict.py
++++ b/predict.py
+@@ -1 +1 @@
+-"""新患者仅用先验。入口拒绝任何不在预测白名单中的字段。"""
++"""新患者只对群体先验积分。观测混合区间与先验点估计各自计算。"""
+@@ -3,0 +4,2 @@
++from data_process import _cfg, create_inputs, require
++from model import prior_samples, prior_point
+@@ -5,2 +6,0 @@
+-from data_process import _cfg, create_inputs, require
+-from model import prior_samples
+@@ -11,3 +11,37 @@
+-    eps, weights = prior_samples(_cfg["predict"]["order"])
+-    weights = weights.double()
+-    return (model_p2(inputs, eps).log() @ (weights / weights.sum())).exp()
++    eps, weights=prior_samples(_cfg["predict"]["order"])
++    return prior_point(model_p2(inputs,eps),weights,inference=True)
++
++
++def predictive_interval(log_c, w, sigma):
++    cfg=_cfg["model"]
++    pi,k=cfg["wide_probability"],cfg["wide_ratio"]
++    def cdf(x):
++        z=(x[:,None]-log_c)/sigma
++        return ((1-pi)*torch.special.ndtr(z)+pi*torch.special.ndtr(z/k)) @ w
++    def quantile(q):
++        a=log_c.amin(1)-10*k*sigma
++        b=log_c.amax(1)+10*k*sigma
++        for _ in range(48):
++            mid=.5*(a+b)
++            left=cdf(mid)<q
++            a,b=torch.where(left,mid,a),torch.where(left,b,mid)
++        x=.5*(a+b)
++        assert (cdf(x)-q).abs().max()<1e-8
++        return x.exp()
++    return quantile(.025),quantile(.975)
++
++
++@torch.no_grad()
++def forecast(m, inputs):
++    m.eval()
++    eps,w=prior_samples(3)
++    c=m(inputs,eps)
++    assert c.shape==(len(inputs[-1]),81) and torch.isfinite(c).all() and (c>0).all()
++    p=prior_point(c,w,inference=True)
++    w=w.double()
++    w=w/w.sum()
++    assert ((c@w)>=(c.log()@w).exp()*(1-1e-12)).all()
++    lo,hi=predictive_interval(c.log(),w,m.log_noise.exp().double())
++    assert all(torch.isfinite(x).all() and (x>0).all() for x in (p,lo,hi))
++    assert (hi>lo).all()
++    return p,lo,hi
+@@ -17,2 +51,2 @@
+-    p = prior_mean(model_p2, create_inputs(frame, scaler)).numpy()
+-    require(len(p) == len(frame) and np.isfinite(p).all() and (p > 0).all(), "无效预测")
++    p=prior_mean(model_p2, create_inputs(frame, scaler)).numpy()
++    require(len(p)==len(frame) and np.isfinite(p).all() and (p>0).all(),"无效预测")
+--- a/train.py
++++ b/train.py
+@@ -1,0 +2 @@
++import hashlib
+@@ -7 +8 @@
+-from model import correlate_effects, prior_samples, NeuroPK_Phase2, kl_divergence_standard_normal, reparameterize
++from model import prior_point, correlate_effects, prior_samples, NeuroPK_Phase2, kl_divergence_standard_normal, reparameterize
+@@ -29,0 +31,2 @@
++    model_p2.init_digest = hashlib.sha256(b"".join(
++        k.encode()+v.numpy().tobytes() for k,v in model_p2.state_dict().items())).hexdigest()
+@@ -133 +136 @@
+-        prior = (model_p2(inputs, eps).log() @ weights.double()).exp()
++        prior = prior_point(model_p2(inputs, eps), weights)
+@@ -162 +165 @@
+-        prior = (concentration.log() @ w.double()).exp()
++        prior = prior_point(concentration, w)
+@@ -174,0 +178,2 @@
++    fixed = {k:t.clone() for k,t in model.state_dict().items()
++             if k not in ("net.head.bias","net.velocity.bias")}
+@@ -176,0 +182 @@
++    assert all(torch.equal(model.state_dict()[k],v) for k,v in fixed.items())
