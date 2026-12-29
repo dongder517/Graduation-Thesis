@@ -111,7 +111,8 @@ def training(pilot):
         frame=pd.DataFrame(records)
         assert len(frame)==38*len(keys) and frame.groupby("task").stage.nunique().eq(2).all()
         frame.to_csv(O/"访问记录.csv",index=False,mode="x")
-        adapt=[dict(task=r["task"],**r["adapt"]) for r in records if "adapt" in r and "control" not in r["task"]]
+        adapt=[dict(task=r["task"],**r["adapt"]) for key in keys if key.endswith("_X")
+               for r in decode_records(R/(key+".run.jsonl")) if r["kind"]=="fit"]
         assert len(adapt)==36
         pd.DataFrame(adapt).to_csv(O/"增量诊断.csv",index=False,mode="x")
         controls=[]
