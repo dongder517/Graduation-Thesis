@@ -1,0 +1,12 @@
+kind,n,minute_aligned,five_min_aligned,fifteen_min_aligned,half_hour_aligned
+TAD,5478,5478,1082,365,178
+span,3049,3049,656,253,163
+duration,4356,4356,929,368,240
+lag,1307,1307,242,90,51
+courses 3049 single 1762 multiple 1287 three 20
+gap 4 overlap 2 zero_TAD 1 multiple_observations 1564
+year_band,courses,percent_multi,span_median_h
+0-2018,729,3.155,2.5667
+2019-2020,1182,44.1624,3.2167
+2021-2022,805,66.4596,3.1667
+2023-2024,333,62.1622,3.1
