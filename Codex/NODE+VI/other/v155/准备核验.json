@@ -1,0 +1,54 @@
+{
+  "ordered_obs": "48e3cb1a21fd3cb2a43cd7297229c61d07ae55ddb304493a513ca945d3d251ad",
+  "fields": [
+    "patient",
+    "TAD",
+    "group_id",
+    "year",
+    "first_year",
+    "obs",
+    "CLCR",
+    "ALB",
+    "Age",
+    "Cr",
+    "BSA2",
+    "BW",
+    "BUN",
+    "eGFR1",
+    "HCT",
+    "Gender",
+    "H",
+    "AMT_0",
+    "AMT_1",
+    "AMT_2",
+    "duration_0",
+    "duration_1",
+    "duration_2",
+    "lag_0",
+    "lag_1",
+    "lag_2",
+    "MTX"
+  ],
+  "gaps": 4,
+  "gap_courses": 4,
+  "overlaps": 2,
+  "overlap_courses": 2,
+  "segments": {
+    "1": 1762,
+    "2": 1267,
+    "3": 20
+  },
+  "course_across_years": 7,
+  "patient_across_years": 269,
+  "first_year_earlier": 7,
+  "max_year_diff": 1,
+  "first_in_source_diff": 7,
+  "intersection": {
+    "group_id": 0,
+    "patient": 35
+  },
+  "forward_intersection": {
+    "group_id": 0,
+    "patient": 9
+  }
+}
